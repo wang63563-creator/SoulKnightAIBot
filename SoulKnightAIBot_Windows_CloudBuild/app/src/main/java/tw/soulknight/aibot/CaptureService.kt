@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -39,6 +40,7 @@ class CaptureService : Service() {
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             Log.d(TAG, "MediaProjection stopped")
+            BotEngine.setEnabled(false)
             releaseCaptureResources()
             stopSelf()
         }
@@ -59,7 +61,7 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Soul Knight AI BOT")
-            .setContentText("螢幕擷取服務已啟動")
+            .setContentText("螢幕擷取服務運作中")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .build()
 
@@ -97,8 +99,10 @@ class CaptureService : Service() {
         projection = mp
 
         val metrics = resources.displayMetrics
+        val safeWidth = metrics.widthPixels.coerceAtLeast(1)
+        val safeHeight = metrics.heightPixels.coerceAtLeast(1)
         val targetWidth = 540
-        val targetHeight = (metrics.heightPixels * (targetWidth.toFloat() / metrics.widthPixels))
+        val targetHeight = (safeHeight * (targetWidth.toFloat() / safeWidth))
             .toInt()
             .coerceAtLeast(1)
 
@@ -119,13 +123,40 @@ class CaptureService : Service() {
 
         reader.setOnImageAvailableListener({ ir ->
             val image = ir.acquireLatestImage() ?: return@setOnImageAvailableListener
+            var bitmap: Bitmap? = null
             try {
                 frameCount++
-                if (frameCount % 30L == 1L) {
-                    Log.d(TAG, "Captured frame #$frameCount (${image.width}x${image.height})")
+                val plane = image.planes.firstOrNull() ?: return@setOnImageAvailableListener
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * image.width
+
+                val rawBitmap = Bitmap.createBitmap(
+                    image.width + rowPadding / pixelStride,
+                    image.height,
+                    Bitmap.Config.ARGB_8888
+                )
+                buffer.rewind()
+                rawBitmap.copyPixelsFromBuffer(buffer)
+
+                bitmap = if (rowPadding == 0) {
+                    rawBitmap
+                } else {
+                    Bitmap.createBitmap(rawBitmap, 0, 0, image.width, image.height).also {
+                        rawBitmap.recycle()
+                    }
                 }
-                // 之後在這裡將 image 轉為 Bitmap / 灰階陣列送給辨識器
+
+                if (frameCount % 30L == 1L) {
+                    Log.d(TAG, "Captured frame #$frameCount (${bitmap.width}x${bitmap.height})")
+                }
+
+                BotEngine.onFrameSample(bitmap)
+            } catch (e: Exception) {
+                Log.e(TAG, "Frame conversion failed", e)
             } finally {
+                bitmap?.recycle()
                 image.close()
             }
         }, handler)
@@ -160,6 +191,7 @@ class CaptureService : Service() {
     }
 
     override fun onDestroy() {
+        BotEngine.setEnabled(false)
         releaseCaptureResources()
         super.onDestroy()
     }
