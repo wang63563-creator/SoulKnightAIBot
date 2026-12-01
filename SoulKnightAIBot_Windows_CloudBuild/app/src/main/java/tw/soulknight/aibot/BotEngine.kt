@@ -3,6 +3,8 @@ package tw.soulknight.aibot
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Log
+import kotlin.math.PI
+import kotlin.math.abs
 
 object BotEngine {
     private const val TAG = "SoulKnightBotEngine"
@@ -32,6 +34,15 @@ object BotEngine {
     private var prevLuma: Float = -1f
     private var unchangedSinceMs: Long = 0L
     private var cycleStep: Int = 0
+    private var moveAngleIndex: Int = 0
+
+    // 避開一直往右撞牆：優先往左、左下、左上、下移動嘗試走位
+    private val candidateAngles = doubleArrayOf(
+        PI,           // 左
+        PI * 0.75,    // 左下
+        -PI * 0.75,   // 左上
+        PI * 0.5      // 下
+    )
 
     fun setEnabled(enabled: Boolean) {
         GameAccessibilityService.automationEnabled = enabled
@@ -39,35 +50,34 @@ object BotEngine {
         if (!enabled) {
             unchangedSinceMs = 0L
             cycleStep = 0
+            moveAngleIndex = 0
         }
         Log.d(TAG, "Bot enabled=$enabled, state=$currentState")
     }
 
     fun onFrameSample(bitmap: Bitmap) {
         val now = System.currentTimeMillis()
-        // 控制在約 3.3 FPS（每 300ms 取樣一次），兼顧反應速度與手機負載
-        if (now - lastSampleTimeMs < 300L) return
+        if (now - lastSampleTimeMs < 350L) return
         lastSampleTimeMs = now
 
         val avgLuma = sampleRegionLuma(bitmap, 0f, 1f, 0f, 1f)
         val topBarLuma = sampleRegionLuma(bitmap, 0f, 1f, 0f, 0.18f)
         val centerLuma = sampleRegionLuma(bitmap, 0.25f, 0.75f, 0.25f, 0.75f)
-        val deltaLuma = if (prevLuma >= 0f) kotlin.math.abs(avgLuma - prevLuma) else 0f
+        val deltaLuma = if (prevLuma >= 0f) abs(avgLuma - prevLuma) else 0f
         prevLuma = avgLuma
 
-        val metrics = FrameMetrics(avgLuma, topBarLuma, centerLuma, deltaLuma)
-        lastMetrics = metrics
+        lastMetrics = FrameMetrics(avgLuma, topBarLuma, centerLuma, deltaLuma)
 
         if (!GameAccessibilityService.automationEnabled) {
             currentState = BotState.IDLE
             return
         }
 
-        // 畫面變化很小，累計靜止時間；超過 5 秒視為卡住或停留在靜態選單／結算畫面
-        if (deltaLuma < 1.5f) {
+        // 畫面變化很小超過 2.5 秒，可能撞牆或卡住，切到 RECOVERY 換方向
+        if (deltaLuma < 1.2f) {
             if (unchangedSinceMs == 0L) {
                 unchangedSinceMs = now
-            } else if (now - unchangedSinceMs > 5000L) {
+            } else if (now - unchangedSinceMs > 2500L) {
                 currentState = BotState.RECOVERY
             }
         } else {
@@ -76,26 +86,46 @@ object BotEngine {
         }
 
         val service = GameAccessibilityService.instance ?: return
+        val dm = service.resources.displayMetrics
+        val screenW = dm.widthPixels.toFloat()
+        val screenH = dm.heightPixels.toFloat()
+
+        // 橫向畫面左下角移動搖桿中心與右下角攻擊鍵位置
+        val joyCenterX = screenW * 0.16f
+        val joyCenterY = screenH * 0.76f
+        val joyRadius = dm.density * 46f
 
         when (currentState) {
             BotState.IDLE -> Unit
             BotState.RUNNING -> {
-                // 循環示範：先做安全節流下的基礎操作，之後替換為《元氣騎士》搖桿／攻擊／互動座標
-                cycleStep = (cycleStep + 1) % 8
+                cycleStep = (cycleStep + 1) % 6
                 when (cycleStep) {
-                    2 -> service.tapNormalized(0.5f, 0.78f, durationMs = 55L)
-                    5 -> service.moveJoystick(
-                        centerX = service.resources.displayMetrics.widthPixels * 0.18f,
-                        centerY = service.resources.displayMetrics.heightPixels * 0.78f,
-                        radiusPx = service.resources.displayMetrics.density * 48f,
-                        angleRad = 0.0,
-                        holdMs = 240L
-                    )
+                    1, 2 -> {
+                        val angle = candidateAngles[moveAngleIndex % candidateAngles.size]
+                        service.moveJoystick(
+                            centerX = joyCenterX,
+                            centerY = joyCenterY,
+                            radiusPx = joyRadius,
+                            angleRad = angle,
+                            holdMs = 260L
+                        )
+                    }
+                    4 -> {
+                        // 輕點右下角攻擊鍵測試
+                        service.tapAt(screenW * 0.78f, screenH * 0.78f, durationMs = 55L)
+                    }
                 }
             }
             BotState.RECOVERY -> {
-                // 卡住或靜態畫面時嘗試點擊中下方常見確認／繼續／重開區域並重設計時
-                service.tapNormalized(0.5f, 0.75f, durationMs = 70L)
+                moveAngleIndex = (moveAngleIndex + 1) % candidateAngles.size
+                val nextAngle = candidateAngles[moveAngleIndex]
+                service.moveJoystick(
+                    centerX = joyCenterX,
+                    centerY = joyCenterY,
+                    radiusPx = joyRadius,
+                    angleRad = nextAngle,
+                    holdMs = 300L
+                )
                 unchangedSinceMs = now
                 currentState = BotState.RUNNING
             }
