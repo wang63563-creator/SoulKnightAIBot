@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Soul Knight AI BOT</string>
+    <string name="accessibility_description">使用者啟用後，允許本 App 執行使用者明確啟動的輔助操作。</string>
+</resources>
