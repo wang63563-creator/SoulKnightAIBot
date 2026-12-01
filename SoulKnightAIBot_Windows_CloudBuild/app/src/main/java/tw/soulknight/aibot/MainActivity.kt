@@ -11,9 +11,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updatePadding
 
 class MainActivity : Activity() {
     private val requestCapture = 4101
@@ -33,7 +30,7 @@ class MainActivity : Activity() {
             text = "SOUL KNIGHT AI BOT\nAndroid 獨立運作原型 0.2.0"
             textSize = 22f
             gravity = Gravity.CENTER
-            setPadding(20, 24, 20, 16)
+            setPadding(20, 16, 20, 16)
         }
 
         val info = TextView(this).apply {
@@ -59,7 +56,7 @@ class MainActivity : Activity() {
         }
 
         toggleBotButton = Button(this).apply {
-            text = "開始自動操作"
+            text = "切換自動操作（目前：關閉）"
             setOnClickListener {
                 val nextEnabled = !GameAccessibilityService.automationEnabled
                 BotEngine.setEnabled(nextEnabled)
@@ -76,6 +73,8 @@ class MainActivity : Activity() {
             }
         }
 
+        val statusBarHeight = getStatusBarHeightPx()
+
         val layout = LinearLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -83,7 +82,7 @@ class MainActivity : Activity() {
             )
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(18, 18, 18, 18)
+            setPadding(24, statusBarHeight + 24, 24, 24)
             addView(title)
             addView(info)
             addView(statusText)
@@ -91,19 +90,6 @@ class MainActivity : Activity() {
             addView(accessibility)
             addView(toggleBotButton)
             addView(stopServiceButton)
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars()
-            )
-            view.updatePadding(
-                left = 18 + bars.left,
-                top = 18 + bars.top,
-                right = 18 + bars.right,
-                bottom = 18 + bars.bottom
-            )
-            insets
         }
 
         setContentView(layout)
@@ -117,14 +103,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun getStatusBarHeightPx(): Int {
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) resources.getDimensionPixelSize(resId) else (24 * resources.displayMetrics.density).toInt()
+    }
+
     private fun refreshStatusUi(customMessage: String? = null) {
         val accConnected = GameAccessibilityService.instance != null
         val autoOn = GameAccessibilityService.automationEnabled
         val state = BotEngine.currentState
         toggleBotButton.text = if (autoOn) {
-            "停止自動操作（目前：執行中）"
+            "切換自動操作（目前：開啟中 — 點擊停止）"
         } else {
-            "開始自動操作（目前：已停止）"
+            "切換自動操作（目前：關閉）"
         }
         statusText.text = customMessage
             ?: "輔助服務：${if (accConnected) "已連線" else "未連線"}｜自動操作：${if (autoOn) "開啟" else "關閉"}｜狀態：$state"
